@@ -1,7 +1,7 @@
 {
   "name": "BAC2Sober",
   "author": "J_B",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "keywords": [
     "pebble-app"
   ],
@@ -11,6 +11,24 @@
     "displayName": "BAC2Sober",
     "uuid": "6f04f0f2-9a70-4207-81e4-bf1d8974830f",
     "sdkVersion": "3",
+    "manifestVersion": 2,
+    "usesPermissions": [
+      {
+        "name": "Timeline",
+        "reason": "Push optional Target BAC and sober-by notification pins to your Timeline",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "timeline-api.rebble.io"
+          ]
+        },
+        "reason": "Send optional Target BAC and sober-by pins via the Rebble Timeline API",
+        "required": false
+      }
+    ],
     "enableMultiJS": true,
     "targetPlatforms": [
       "aplite",

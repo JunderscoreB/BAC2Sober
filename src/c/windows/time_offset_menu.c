@@ -15,11 +15,6 @@ extern void app_reset_idle_timer(void);
 
 #if defined(PBL_PLATFORM_APLITE)
 extern Window* main_window_get_window(void);
-#else
-extern void container_menu_remove_from_stack(void);
-extern void portion_menu_remove_from_stack(void);
-extern void abv_window_remove_from_stack(void);
-extern void custom_volume_window_remove_from_stack(void);
 #endif
 
 static Window *s_window;
@@ -36,7 +31,8 @@ static void marquee_timer_callback(void *data) {
 }
 
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
 #endif
 
 static float s_volume_ml;
@@ -74,7 +70,10 @@ static TextLayer *s_overflow_no_layer = NULL;
 #endif
 
 #if !defined(PBL_PLATFORM_APLITE)
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 
 static void pop_wizard_stack(void) {
     container_menu_remove_from_stack();
@@ -193,7 +192,7 @@ static void overflow_window_load(Window *window) {
     s_overflow_yes_layer = text_layer_create(GRect(bounds.size.w - 75, n_y, 70, 35));
 
     if (!s_overflow_prompt_layer || !s_overflow_sub_layer || !s_overflow_no_layer || !s_overflow_yes_layer) {
-        window_stack_pop(false);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 
@@ -308,7 +307,9 @@ static void draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuIndex 
 static void select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     app_reset_idle_timer();
@@ -359,8 +360,10 @@ static MenuLayerCallbacks s_menu_cbs = {
 
 static void window_appear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     s_marquee_offset = 0;
+    if (s_marquee_timer) app_timer_cancel(s_marquee_timer);
     s_marquee_timer = app_timer_register(100, marquee_timer_callback, NULL);
     #endif
 
@@ -375,6 +378,8 @@ static void window_appear(Window *window) {
 
 static void window_disappear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
     if (s_marquee_timer) { app_timer_cancel(s_marquee_timer); s_marquee_timer = NULL; }
     #endif
     touch_menu_unsubscribe();
@@ -387,7 +392,7 @@ static void window_load(Window *window) {
     s_menu_layer = menu_layer_create(bounds);
     if (!s_menu_layer) {
         #if !defined(PBL_PLATFORM_APLITE)
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         #endif
         return;
     }

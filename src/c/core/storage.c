@@ -31,16 +31,15 @@ static AppSettings s_settings = {
     .last_custom_volume_ml = 0.0f, .last_custom_abv = 5.0f
 };
 
-#if !defined(PBL_PLATFORM_APLITE)
 static void sanitize_settings(void) {
     if (s_settings.idle_timeout_mins > 15) s_settings.idle_timeout_mins = 0;
+    #if !defined(PBL_PLATFORM_APLITE)
     if (s_settings.region > REGION_AU) s_settings.region = REGION_NA;
+    #endif
     if (!(s_settings.target_bac >= -1.0f && s_settings.target_bac <= 0.40f)) s_settings.target_bac = 0.00f;
     if (!(s_settings.weight >= 20.0f && s_settings.weight <= 600.0f)) s_settings.weight = 80.0f;
     if (!(s_settings.gender_constant >= 0.5f && s_settings.gender_constant <= 1.0f)) s_settings.gender_constant = 0.68f;
-    if (s_settings.weight < 1.0f) s_settings.weight = 80.0f;
 }
-#endif
 
 void storage_load_settings(void) {
     if (!persist_exists(SETTINGS_PERSIST_KEY)) return;
@@ -50,9 +49,7 @@ void storage_load_settings(void) {
     #if defined(PBL_PLATFORM_APLITE)
     if ((size_t)bytes_read == sizeof(AppSettings)) {
         persist_read_data(SETTINGS_PERSIST_KEY, &s_settings, sizeof(AppSettings));
-        if (s_settings.idle_timeout_mins > 15) s_settings.idle_timeout_mins = 0;
-        if (s_settings.target_bac < -1.0f || s_settings.target_bac > 0.40f) s_settings.target_bac = 0.00f;
-        if (s_settings.weight < 20.0f || s_settings.weight > 600.0f) s_settings.weight = 80.0f;
+        sanitize_settings();
     }
     #else
     if ((size_t)bytes_read == sizeof(AppSettings)) {
@@ -106,6 +103,21 @@ GColor theme_text(void) { return is_dark_theme_active() ? GColorWhite : GColorBl
 GColor theme_highlight_bg(void) { return PBL_IF_COLOR_ELSE(GColorElectricUltramarine, theme_text()); }
 GColor theme_highlight_text(void) { return PBL_IF_COLOR_ELSE(GColorWhite, theme_bg()); }
 
+void storage_sort_drinks(void) {
+    #if !defined(PBL_PLATFORM_APLITE)
+    if (!s_drinks) return;
+    #endif
+    for (int i = 1; i < s_num_drinks; i++) {
+        Drink key = s_drinks[i];
+        int j = i - 1;
+        while (j >= 0 && s_drinks[j].timestamp > key.timestamp) {
+            s_drinks[j + 1] = s_drinks[j];
+            j--;
+        }
+        s_drinks[j + 1] = key;
+    }
+}
+
 #if defined(PBL_PLATFORM_APLITE)
 void storage_load_drinks(void) {
     if (persist_exists(NUM_DRINKS_PERSIST_KEY)) {
@@ -122,14 +134,19 @@ void storage_load_drinks(void) {
             }
 
             bool is_corrupted = false;
-            for(int i = 0; i < s_num_drinks; i++) {
-                if (s_drinks[i].abv < 0.0f || s_drinks[i].abv > 1.0f || s_drinks[i].volume_ml < 0.0f) {
+            for (int i = 0; i < s_num_drinks; i++) {
+                if (!(s_drinks[i].abv >= 0.0f && s_drinks[i].abv <= 1.0f) ||
+                    !(s_drinks[i].volume_ml >= 0.0f && s_drinks[i].volume_ml <= 10000.0f)) {
                     is_corrupted = true;
                     break;
                 }
             }
 
-            if (is_corrupted) storage_clear_drinks();
+            if (is_corrupted) {
+                storage_clear_drinks();
+            } else {
+                storage_sort_drinks();
+            }
         } else {
             s_num_drinks = 0;
         }
@@ -205,15 +222,7 @@ void storage_load_drinks(Drink* drinks, int* num_drinks) {
             if (is_corrupted) {
                 storage_clear_drinks();
             } else {
-                for (int i = 0; i < s_num_drinks - 1; i++) {
-                    for (int j = 0; j < s_num_drinks - i - 1; j++) {
-                        if (s_drinks[j].timestamp > s_drinks[j + 1].timestamp) {
-                            Drink temp = s_drinks[j];
-                            s_drinks[j] = s_drinks[j + 1];
-                            s_drinks[j + 1] = temp;
-                        }
-                    }
-                }
+                storage_sort_drinks();
                 *num_drinks = s_num_drinks;
                 if (drinks != NULL) { for(int i = 0; i < s_num_drinks; i++) drinks[i] = s_drinks[i]; }
             }
@@ -224,6 +233,7 @@ void storage_load_drinks(Drink* drinks, int* num_drinks) {
 
 void storage_save_drinks(Drink* drinks, int num_drinks) {
     #if defined(PBL_PLATFORM_APLITE)
+    s_num_drinks = num_drinks;
     persist_write_int(NUM_DRINKS_PERSIST_KEY, num_drinks);
     if (num_drinks > 0) {
         persist_write_data(DRINKS_PERSIST_KEY, drinks, sizeof(Drink) * num_drinks);
@@ -243,12 +253,15 @@ void storage_save_drinks(Drink* drinks, int num_drinks) {
 
 bool storage_add_drink(Drink drink) {
     #if defined(PBL_PLATFORM_APLITE)
-    if (s_num_drinks < MAX_DRINKS) {
-        s_drinks[s_num_drinks++] = drink;
-        storage_save_drinks(s_drinks, s_num_drinks);
-        return true;
+    if (s_num_drinks >= MAX_DRINKS) return false;
+    int i = s_num_drinks++;
+    while (i > 0 && s_drinks[i - 1].timestamp > drink.timestamp) {
+        s_drinks[i] = s_drinks[i - 1];
+        i--;
     }
-    return false;
+    s_drinks[i] = drink;
+    storage_save_drinks(s_drinks, s_num_drinks);
+    return true;
     #else
     if (s_num_drinks >= MAX_DRINKS) return false;
     if (!s_drinks) s_drinks = malloc(sizeof(Drink) * MAX_DRINKS);

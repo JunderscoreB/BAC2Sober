@@ -1,20 +1,20 @@
-cd ~/pebble_dev/BAC2Sober
-
-cat << 'EOF' > .gitignore
-## Pebble Build Artifacts
+# Pebble build artifacts
 build/
 .lock-waf*
+.waf-*
 waf
+*.pbw
 
-# Python Virtual Environments (just in case)
+# Python virtual environments
 .env/
 venv/
 __pycache__/
 
-# other
+# Local / temporary files
 ignore/
+screenshot*.png
+pebble_screenshot_*.png
 
-# OS Generated Files
+# OS generated files
 .DS_Store
 Thumbs.db
-EOF

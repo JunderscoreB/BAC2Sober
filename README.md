@@ -11,25 +11,26 @@ BAC2Sober is a native, open-source C application for PebbleOS smartwatches that 
 - **Customizable User Profiles:** Supports precise weight entry in both Kilograms (kg) and Pounds (lbs).
 - **Theme Engine & High Contrast:** Built-in Light, Dark, and **Auto** (switches based on 6 PM - 6 AM local time) modes with vibrant UI highlights on color displays. Automatically adapts to high-contrast text layouts on black-and-white screens to guarantee legibility.
 - **Accessibility:** Respects the OS-level text size preferences (Large/Small) so confirmation prompts dynamically scale to match your readability settings.
-- **Historical Log:** Review, edit (Time, Volume, ABV), or delete previous drinks on the fly[cite: 42]. The log clears exactly when 0.00 BAC is reached[cite: 42].
-- **Idle Timeout:** Configure the app to automatically close and return to your watchface after a specified period of inactivity[cite: 42].
+- **Historical Log:** Review, edit (Time, Volume, ABV), or delete previous drinks on the fly. The log clears exactly when 0.00 BAC is reached.
+- **Idle Timeout:** Configure the app to automatically close and return to your watchface after a specified period of inactivity.
 
 ## Compatibility
-Built against the modern [Core Devices PebbleOS SDK](https://github.com/coredevices/PebbleOS)[cite: 42]. Fully compatible with:
-- Pebble Time 2 (PT2)[cite: 42]
-- Pebble Time / Time Steel[cite: 42]
-- Pebble 2 HR / SE[cite: 42]
-- Legacy monochrome hardware (Graceful fallback to B&W themes)[cite: 42]
+Built against the modern [Core Devices PebbleOS SDK](https://github.com/coredevices/PebbleOS). Fully compatible with:
+- Pebble Time 2 (PT2)
+- Pebble Time / Time Steel
+- Pebble 2 HR / SE
+- Legacy monochrome hardware (Graceful fallback to B&W themes)
 
 ## Building from Source
 
-This project utilizes the standard Pebble `waf` build system[cite: 42].
+This project utilizes the standard Pebble `waf` build system.
 
-1. Ensure you have the Pebble SDK installed and configured[cite: 42].
-2. Clone this repository[cite: 42]:
+1. Ensure you have the Pebble SDK installed and configured.
+2. Clone this repository:
    ```bash
-   git clone [https://github.com/JunderscoreB/BAC2Sober.git](https://github.com/JunderscoreB/BAC2Sober.git)
+   git clone https://github.com/JunderscoreB/BAC2Sober.git
    cd BAC2Sober
+   ```
 
 3. Build the `pbw` binary:
    ```bash

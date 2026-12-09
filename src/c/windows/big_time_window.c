@@ -45,19 +45,27 @@ void big_time_window_update(time_t target_time, const char* target_label) {
 
         time_t now = time(NULL);
         struct tm *current_tm = localtime(&now);
-        if (clock_is_24h_style()) strftime(s_time_buffer, sizeof(s_time_buffer), "%H:%M", current_tm);
-        else strftime(s_time_buffer, sizeof(s_time_buffer), "%I:%M%p", current_tm);
+        if (current_tm) {
+            if (clock_is_24h_style()) strftime(s_time_buffer, sizeof(s_time_buffer), "%H:%M", current_tm);
+            else strftime(s_time_buffer, sizeof(s_time_buffer), "%I:%M%p", current_tm);
+        } else {
+            strcpy(s_time_buffer, "--:--");
+        }
 
         if (s_target_time > 0) {
             struct tm *target_tm = localtime(&s_target_time);
-            if (clock_is_24h_style()) strftime(s_target_buffer, sizeof(s_target_buffer), "%H:%M", target_tm);
-            #if defined(PBL_PLATFORM_APLITE)
-            else strftime(s_target_buffer, sizeof(s_target_buffer), "%I:%M %p", target_tm); // Space before AM/PM in Aplite version
-            #else
-            else strftime(s_target_buffer, sizeof(s_target_buffer), "%I:%M%p", target_tm);
-            #endif
+            if (target_tm) {
+                if (clock_is_24h_style()) strftime(s_target_buffer, sizeof(s_target_buffer), "%H:%M", target_tm);
+                #if defined(PBL_PLATFORM_APLITE)
+                else strftime(s_target_buffer, sizeof(s_target_buffer), "%I:%M %p", target_tm); // Space before AM/PM in Aplite version
+                #else
+                else strftime(s_target_buffer, sizeof(s_target_buffer), "%I:%M%p", target_tm);
+                #endif
+            } else {
+                strcpy(s_target_buffer, "--:--");
+            }
         } else {
-            snprintf(s_target_buffer, sizeof(s_target_buffer), "--:--");
+            strcpy(s_target_buffer, "--:--");
             s_target_label = "Target Not Set / Reached";
         }
         if (s_canvas_layer) layer_mark_dirty(s_canvas_layer);
@@ -192,7 +200,10 @@ void big_time_window_update(time_t target_time, const char* target_label) {
     }
 
     #if !defined(PBL_PLATFORM_APLITE)
-    static void oom_pop_callback(void *data) { window_stack_pop(false); }
+    static void oom_pop_callback(void *data) {
+        Window *win = (Window *)data;
+        if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+    }
     #endif
 
     static void window_load(Window *window) {
@@ -202,7 +213,7 @@ void big_time_window_update(time_t target_time, const char* target_label) {
         s_canvas_layer = layer_create(bounds);
         if (!s_canvas_layer) {
             #if !defined(PBL_PLATFORM_APLITE)
-            app_timer_register(10, oom_pop_callback, NULL);
+            app_timer_register(10, oom_pop_callback, window);
             #endif
             return;
         }

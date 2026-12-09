@@ -2,7 +2,7 @@
 #include <pebble.h>
 
 // Dynamically scale row heights based on hardware resolution
-#ifdef PBL_EMERY
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
   #define UI_ROW_HEIGHT 60
   #define UI_HEADER_HEIGHT 22
 #else

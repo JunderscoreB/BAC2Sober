@@ -13,8 +13,6 @@ extern void app_reset_idle_timer(void);
 static Window *s_window;
 static MenuLayer *s_menu_layer;
 
-static bool s_clear_confirm = false;
-
 #if !defined(PBL_PLATFORM_APLITE)
 static MenuIndex s_selected_index = {0, 0};
 static AppTimer *s_marquee_timer = NULL;
@@ -27,8 +25,12 @@ static void marquee_timer_callback(void *data) {
 }
 
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 #endif
 
 typedef enum {
@@ -132,7 +134,7 @@ static void clear_window_load(Window *window) {
     s_clear_yes_layer = text_layer_create(GRect(bounds.size.w - 80, n_y, 75, 30));
 
     if (!s_clear_prompt_layer || !s_clear_no_layer || !s_clear_yes_layer) {
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 
@@ -256,7 +258,9 @@ static void draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuIndex 
 static void select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     AppSettings *settings = storage_get_settings(); app_reset_idle_timer();
@@ -303,9 +307,6 @@ static void selection_changed_callback(struct MenuLayer *menu_layer, MenuIndex n
     #if !defined(PBL_PLATFORM_APLITE)
     s_selected_index = new_index; s_marquee_offset = 0;
     #endif
-    if (new_index.row != old_index.row || new_index.section != old_index.section) {
-        s_clear_confirm = false;
-    }
     app_reset_idle_timer();
 }
 
@@ -315,10 +316,11 @@ static MenuLayerCallbacks s_settings_cbs = {
 };
 
 static void window_appear(Window *window) {
-    s_clear_confirm = false;
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     s_marquee_offset = 0;
+    if (s_marquee_timer) app_timer_cancel(s_marquee_timer);
     s_marquee_timer = app_timer_register(100, marquee_timer_callback, NULL);
     #endif
     if(s_menu_layer) {
@@ -331,6 +333,8 @@ static void window_appear(Window *window) {
 
 static void window_disappear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
     if (s_marquee_timer) { app_timer_cancel(s_marquee_timer); s_marquee_timer = NULL; }
     #endif
     touch_menu_unsubscribe();
@@ -343,7 +347,7 @@ static void window_load(Window *window) {
     s_menu_layer = menu_layer_create(bounds);
     if (!s_menu_layer) {
         #if !defined(PBL_PLATFORM_APLITE)
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         #endif
         return;
     }

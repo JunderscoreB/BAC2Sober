@@ -50,6 +50,7 @@ void storage_deinit(void);
 
 void storage_save_drinks(Drink* drinks, int num_drinks);
 bool storage_add_drink(Drink drink);
+void storage_sort_drinks(void);
 void storage_clear_drinks(void);
 Drink* storage_get_drinks(void);
 int storage_get_num_drinks(void);

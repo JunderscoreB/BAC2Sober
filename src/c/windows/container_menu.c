@@ -42,8 +42,12 @@ static void marquee_timer_callback(void *data) {
 }
 
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 #endif
 
 typedef struct {
@@ -206,7 +210,9 @@ static void draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuIndex 
 static void select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     app_reset_idle_timer(); AppSettings *settings = storage_get_settings();
@@ -274,8 +280,10 @@ static MenuLayerCallbacks s_menu_cbs = {
 
 static void window_appear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     s_marquee_offset = 0;
+    if (s_marquee_timer) app_timer_cancel(s_marquee_timer);
     s_marquee_timer = app_timer_register(100, marquee_timer_callback, NULL);
     #endif
 
@@ -289,6 +297,8 @@ static void window_appear(Window *window) {
 
 static void window_disappear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
     if (s_marquee_timer) { app_timer_cancel(s_marquee_timer); s_marquee_timer = NULL; }
     #endif
     touch_menu_unsubscribe();
@@ -301,7 +311,7 @@ static void window_load(Window *window) {
     s_menu_layer = menu_layer_create(bounds);
     if (!s_menu_layer) {
         #if !defined(PBL_PLATFORM_APLITE)
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         #endif
         return;
     }

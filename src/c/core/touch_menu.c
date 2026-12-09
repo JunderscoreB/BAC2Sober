@@ -5,23 +5,14 @@
 extern void app_reset_idle_timer(void);
 
 #ifndef MENU_CELL_BASIC_CELL_HEIGHT
-#if defined(PBL_EMERY)
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define MENU_CELL_BASIC_CELL_HEIGHT 60
 #else
 #define MENU_CELL_BASIC_CELL_HEIGHT 44
 #endif
 #endif
 
-#ifndef MENU_CELL_BASIC_HEADER_HEIGHT
-#if defined(PBL_EMERY)
-#define MENU_CELL_BASIC_HEADER_HEIGHT 22
-#else
-#define MENU_CELL_BASIC_HEADER_HEIGHT 16
-#endif
-#endif
-
 #ifdef PBL_TOUCH
-static Window *s_window = NULL;
 static MenuLayer *s_menu = NULL;
 static MenuLayerCallbacks s_cbs;
 static void *s_ctx = NULL;
@@ -123,10 +114,11 @@ static void menu_touch_handler(const TouchEvent *event, void *context) {
             bool found = false;
 
             for (uint16_t s = 0; s < num_sections; s++) {
-                int16_t header_h = s_cbs.get_header_height ? s_cbs.get_header_height(s_menu, s, s_ctx) : MENU_CELL_BASIC_HEADER_HEIGHT;
+                int16_t header_h = s_cbs.get_header_height ? s_cbs.get_header_height(s_menu, s, s_ctx) : 0;
                 current_y += header_h;
 
                 if (content_y < current_y) break;
+                if (!s_cbs.get_num_rows) break;
 
                 uint16_t num_rows = s_cbs.get_num_rows(s_menu, s, s_ctx);
                 for (uint16_t r = 0; r < num_rows; r++) {
@@ -157,7 +149,6 @@ static void menu_touch_handler(const TouchEvent *event, void *context) {
 }
 
 void touch_menu_subscribe(Window *window, MenuLayer *menu_layer, MenuLayerCallbacks cbs, void *ctx) {
-    s_window = window;
     s_menu = menu_layer;
     s_cbs = cbs;
     s_ctx = ctx;
@@ -171,7 +162,6 @@ void touch_menu_unsubscribe(void) {
         touch_service_unsubscribe();
     }
     kill_kinetic_timer();
-    s_window = NULL;
     s_menu = NULL;
 }
 #else

@@ -17,8 +17,12 @@ static Layer *s_canvas_layer;
 static TextLayer *s_title_layer;
 static TextLayer *s_weight_layer;
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 #endif
 
 #if defined(PBL_TOUCH)
@@ -85,7 +89,9 @@ static void down_click_handler(ClickRecognizerRef recognizer, void *context) {
 static void select_click_handler(ClickRecognizerRef recognizer, void *context) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     app_reset_idle_timer();
@@ -172,6 +178,7 @@ static void touch_handler(const TouchEvent *event, void *context) {
 
 static void window_appear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     #endif
     app_reset_idle_timer();
@@ -183,6 +190,10 @@ static void window_appear(Window *window) {
 }
 
 static void window_disappear(Window *window) {
+    #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
+    #endif
     #ifdef PBL_TOUCH
     if (touch_service_is_enabled()) {
         touch_service_unsubscribe();
@@ -198,7 +209,9 @@ static void window_load(Window *window) {
     #if defined(PBL_PLATFORM_APLITE)
     s_canvas_layer = layer_create(bounds);
     if (!s_canvas_layer) {
+        #ifdef DEBUG
         APP_LOG(APP_LOG_LEVEL_ERROR, "OOM: weight canvas");
+        #endif
         return;
     }
     layer_set_update_proc(s_canvas_layer, canvas_update_proc);
@@ -224,7 +237,7 @@ static void window_load(Window *window) {
     s_weight_layer = text_layer_create(GRect(0, val_y, bounds.size.w, 60));
 
     if (!s_title_layer || !s_weight_layer) {
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 

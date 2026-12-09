@@ -46,10 +46,15 @@ static int s_edit_drink_idx = -1;
 
 #if !defined(PBL_PLATFORM_APLITE)
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 
 static void update_text_layer(void) {
+    if (!s_portion_text_layer) return;
     static char s_buffer[48]; AppSettings *settings = storage_get_settings();
     int percent = (int)(s_volume_steps_pct[s_current_step_idx] + 0.5f);
 
@@ -97,7 +102,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     #else
     int cx = bounds.size.w / 2;
     int cy = PBL_IF_ROUND_ELSE((bounds.size.h / 2) - 20, (bounds.size.h - 40) / 2);
-    float fill_ratio = s_current_volume_ml / s_max_volume_ml;
+    float fill_ratio = (s_max_volume_ml > 0.0f) ? (s_current_volume_ml / s_max_volume_ml) : 0.0f;
 
     GColor liquid_color;
     #if defined(PBL_COLOR)
@@ -143,6 +148,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     h = (h * scale_n) / scale_d; w = (w * scale_n) / scale_d; neck_h = (neck_h * scale_n) / scale_d; body_h = (body_h * scale_n) / scale_d;
 
     GPath *path = gpath_create(&path_info);
+    if (!path) return;
     int y_offset = cy - h/2;
     if (s_shape == SHAPE_WINE_BOTTLE || s_shape == SHAPE_BOTTLE) y_offset += PBL_IF_ROUND_ELSE(5, 10);
 
@@ -223,17 +229,17 @@ static void down_click_handler(ClickRecognizerRef recognizer, void *context) {
 static void select_click_handler(ClickRecognizerRef recognizer, void *context) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
     app_reset_idle_timer();
 
     if (s_edit_drink_idx >= 0) {
-        #if !defined(PBL_PLATFORM_APLITE)
         if (s_edit_drink_idx >= storage_get_num_drinks()) {
             window_stack_pop(true);
             return;
         }
-        #endif
         Drink *drinks = storage_get_drinks();
         drinks[s_edit_drink_idx].volume_ml = s_current_volume_ml;
         storage_save_drinks(drinks, storage_get_num_drinks());
@@ -284,6 +290,7 @@ static void touch_handler(const TouchEvent *event, void *context) {
 
 static void window_appear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     #endif
     app_reset_idle_timer();
@@ -293,6 +300,10 @@ static void window_appear(Window *window) {
 }
 
 static void window_disappear(Window *window) {
+    #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
+    #endif
     #if defined(PBL_TOUCH)
     if (touch_service_is_enabled()) touch_service_unsubscribe();
     #endif
@@ -325,7 +336,7 @@ static void window_load(Window *window) {
     s_portion_text_layer = text_layer_create(GRect(0, text_y, bounds.size.w, text_h));
 
     if (!s_portion_text_layer) {
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 
@@ -350,7 +361,7 @@ void portion_menu_push(float max_volume_ml, float current_volume_ml, float defau
     s_max_volume_ml = max_volume_ml; s_default_abv = default_abv;
     s_shape = shape; s_edit_drink_idx = edit_drink_idx;
 
-    float target_pct = (current_volume_ml / max_volume_ml) * 100.0f; s_current_step_idx = NUM_VOLUME_STEPS - 1; float min_diff = 100.0f;
+    float target_pct = (max_volume_ml > 0.0f) ? ((current_volume_ml / max_volume_ml) * 100.0f) : 100.0f; s_current_step_idx = NUM_VOLUME_STEPS - 1; float min_diff = 100.0f;
     for (int i = 0; i < (int)NUM_VOLUME_STEPS; i++) {
         float diff = s_volume_steps_pct[i] - target_pct; if (diff < 0) diff = -diff;
         if (diff < min_diff) { min_diff = diff; s_current_step_idx = i; }
@@ -373,10 +384,4 @@ void portion_menu_push(float max_volume_ml, float current_volume_ml, float defau
     #else
     if (!window_stack_contains_window(s_window)) window_stack_push(s_window, true);
     #endif
-}
-
-void portion_menu_destroy_safe(void) {
-    if (s_window && window_stack_contains_window(s_window)) {
-        window_stack_remove(s_window, false);
-    }
 }

@@ -23,7 +23,10 @@ float g_wizard_orig_vol = 0;
 float g_wizard_abv = 0;
 DrinkShape g_wizard_shape = SHAPE_CAN;
 
+static AppTimer *s_wizard_timer = NULL;
+
 static void wizard_advance_cb(void *data) {
+    s_wizard_timer = NULL;
     int step = g_wizard_next_step;
     if (step == 0) return;
     g_wizard_next_step = 0;
@@ -35,7 +38,11 @@ static void wizard_advance_cb(void *data) {
 }
 
 void wizard_advance(void) {
-    app_timer_register(50, wizard_advance_cb, NULL);
+    if (s_wizard_timer) {
+        app_timer_cancel(s_wizard_timer);
+        s_wizard_timer = NULL;
+    }
+    s_wizard_timer = app_timer_register(50, wizard_advance_cb, NULL);
 }
 // ----------------------------------
 #endif
@@ -81,42 +88,39 @@ static time_t s_last_interaction_time = 0;
 static MenuLayerCallbacks s_main_menu_cbs;
 static MenuLayerCallbacks s_edit_menu_cbs;
 
+static bool s_app_message_ready = false;
+
 #if !defined(PBL_PLATFORM_APLITE)
 static bool s_click_locked = false;
-static void unlock_click(void *data) { s_click_locked = false; }
+static AppTimer *s_click_lock_timer = NULL;
+static void unlock_click(void *data) { s_click_lock_timer = NULL; s_click_locked = false; }
 #endif
 
-static void oom_pop_callback(void *data) { window_stack_pop(false); }
+static void oom_pop_callback(void *data) {
+    Window *win = (Window *)data;
+    if (win && window_stack_contains_window(win)) window_stack_remove(win, false);
+}
 
 Window* main_window_get_window(void) { return s_main_window; }
 void app_reset_idle_timer(void) { s_last_interaction_time = time(NULL); }
 
-static void sort_drinks(void) {
-    int num_drinks = storage_get_num_drinks();
-    Drink *drinks = storage_get_drinks();
-    for (int i = 0; i < num_drinks - 1; i++) {
-        for (int j = 0; j < num_drinks - i - 1; j++) {
-            if (drinks[j].timestamp > drinks[j+1].timestamp) {
-                Drink temp = drinks[j];
-                drinks[j] = drinks[j+1];
-                drinks[j+1] = temp;
-            }
+static void send_timeline_pin_update(time_t sober_timestamp, float target_bac) {
+    if (!s_app_message_ready) return;
+    DictionaryIterator *iter;
+    AppMessageResult result = app_message_outbox_begin(&iter);
+    if (result == APP_MSG_OK) {
+        if (dict_write_uint32(iter, MESSAGE_KEY_SOBER_TIME, (uint32_t)sober_timestamp) == DICT_OK &&
+            dict_write_uint32(iter, MESSAGE_KEY_TARGET_BAC, (uint32_t)(target_bac * 100.0f + 0.5f)) == DICT_OK) {
+            app_message_outbox_send();
         }
     }
 }
 
-static void send_timeline_pin_update(time_t sober_timestamp, float target_bac) {
-    DictionaryIterator *iter;
-    AppMessageResult result = app_message_outbox_begin(&iter);
-    if (result == APP_MSG_OK) {
-        dict_write_uint32(iter, MESSAGE_KEY_SOBER_TIME, (uint32_t)sober_timestamp);
-        dict_write_uint32(iter, MESSAGE_KEY_TARGET_BAC, (uint32_t)(target_bac * 100.0f + 0.5f));
-        app_message_outbox_send();
-    }
-}
-
 #if !defined(PBL_PLATFORM_APLITE)
+static AppTimer *s_pin_push_timer = NULL;
+
 static void delayed_pin_push_callback(void *data) {
+    s_pin_push_timer = NULL;
     AppSettings *settings = storage_get_settings();
     if (s_target_time > time(NULL)) send_timeline_pin_update(s_target_time, settings->target_bac);
 }
@@ -131,6 +135,7 @@ static void update_bac_calculations(void) {
     if (num_drinks == 0) {
         s_current_bac = 0.0f; s_zero_time = 0; s_target_time = 0;
         #if !defined(PBL_PLATFORM_APLITE)
+        if (s_pin_push_timer) { app_timer_cancel(s_pin_push_timer); s_pin_push_timer = NULL; }
         if (s_last_scheduled_wakeup != 0) { wakeup_cancel_all(); s_last_scheduled_wakeup = 0; }
         #endif
         return;
@@ -173,13 +178,18 @@ static void update_bac_calculations(void) {
         }
 
         if (s_target_time > current_time && (s_last_pushed_sober_time == 0 || abs((int)(s_target_time - s_last_pushed_sober_time)) > 60)) {
-            app_timer_register(1000, delayed_pin_push_callback, NULL);
+            if (s_pin_push_timer) {
+                app_timer_cancel(s_pin_push_timer);
+                s_pin_push_timer = NULL;
+            }
+            s_pin_push_timer = app_timer_register(1000, delayed_pin_push_callback, NULL);
             s_last_pushed_sober_time = s_target_time;
         }
         #endif
     } else {
         s_target_time = 0;
         #if !defined(PBL_PLATFORM_APLITE)
+        if (s_pin_push_timer) { app_timer_cancel(s_pin_push_timer); s_pin_push_timer = NULL; }
         if (s_last_scheduled_wakeup != 0) { wakeup_cancel_all(); s_last_scheduled_wakeup = 0; }
         #endif
     }
@@ -238,16 +248,19 @@ static void dashboard_update_proc(Layer *layer, GContext *ctx) {
             if (sober_tm) {
                 if (settings->target_bac > 0.001f) strftime(sober_buffer, sizeof(sober_buffer), "Target by %H:%M", sober_tm);
                 else strftime(sober_buffer, sizeof(sober_buffer), "Sober by %H:%M", sober_tm);
+            } else {
+                strcpy(sober_buffer, "--:--");
             }
         } else {
-            if (settings->target_bac > 0.001f) snprintf(sober_buffer, sizeof(sober_buffer), "Target Reached");
-            else snprintf(sober_buffer, sizeof(sober_buffer), "Sober");
+            if (settings->target_bac > 0.001f) strcpy(sober_buffer, "Target Reached");
+            else strcpy(sober_buffer, "Sober");
         }
     } else {
         if (s_zero_time > time(NULL)) {
             struct tm *sober_tm = localtime(&s_zero_time);
             if (sober_tm) strftime(sober_buffer, sizeof(sober_buffer), "Sober by %H:%M", sober_tm);
-        } else snprintf(sober_buffer, sizeof(sober_buffer), "Sober");
+            else strcpy(sober_buffer, "--:--");
+        } else strcpy(sober_buffer, "Sober");
     }
 
     graphics_context_set_text_color(ctx, theme_text());
@@ -298,6 +311,8 @@ static void update_dashboard_text(void) {
                     if (settings->target_bac > 0.001f) strftime(s_sober_buffer, sizeof(s_sober_buffer), "Target by %I:%M%p", sober_tm);
                     else strftime(s_sober_buffer, sizeof(s_sober_buffer), "Sober by %I:%M%p", sober_tm);
                 }
+            } else {
+                snprintf(s_sober_buffer, sizeof(s_sober_buffer), "--:--");
             }
         } else {
             if (settings->target_bac > 0.001f) snprintf(s_sober_buffer, sizeof(s_sober_buffer), "Target Reached");
@@ -309,6 +324,8 @@ static void update_dashboard_text(void) {
             if (sober_tm) {
                 if (clock_is_24h_style()) strftime(s_sober_buffer, sizeof(s_sober_buffer), "Sober by %H:%M", sober_tm);
                 else strftime(s_sober_buffer, sizeof(s_sober_buffer), "Sober by %I:%M%p", sober_tm);
+            } else {
+                snprintf(s_sober_buffer, sizeof(s_sober_buffer), "--:--");
             }
         } else snprintf(s_sober_buffer, sizeof(s_sober_buffer), "Sober");
     }
@@ -363,6 +380,8 @@ static void update_value_edit_text(void) {
         if (tick_time) {
             if (clock_is_24h_style()) strftime(s_val_buf, sizeof(s_val_buf), "%H:%M", tick_time);
             else strftime(s_val_buf, sizeof(s_val_buf), "%I:%M%p", tick_time);
+        } else {
+            strcpy(s_val_buf, "--:--");
         }
     } else if (s_current_edit_mode == EDIT_MODE_ABV) {
         int abv_tenths = (int)(d->abv * 1000.0f + 0.5f);
@@ -419,7 +438,7 @@ static void value_edit_down_click_handler(ClickRecognizerRef recognizer, void *c
 }
 
 static void value_edit_select_click_handler(ClickRecognizerRef recognizer, void *context) {
-    app_reset_idle_timer(); sort_drinks();
+    app_reset_idle_timer(); storage_sort_drinks();
     storage_save_drinks(storage_get_drinks(), storage_get_num_drinks());
     #if defined(PBL_PLATFORM_APLITE)
     window_stack_pop(false);
@@ -468,7 +487,7 @@ static void value_edit_window_load(Window *window) {
     s_value_edit_layer = text_layer_create(GRect(0, val_y, bounds.size.w, 40));
 
     if (!s_value_edit_title_layer || !s_value_edit_layer) {
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 
@@ -517,6 +536,8 @@ static void edit_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
             if (tick_time) {
                 if (clock_is_24h_style()) strftime(subtitle, sizeof(subtitle), "%H:%M", tick_time);
                 else strftime(subtitle, sizeof(subtitle), "%I:%M%p", tick_time);
+            } else {
+                strcpy(subtitle, "--:--");
             }
             ui_draw_dynamic_menu_cell(ctx, cell_layer, "Time Finished", subtitle, is_selected, marquee); break;
         }
@@ -547,7 +568,9 @@ static void edit_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
 static void edit_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     app_reset_idle_timer();
@@ -612,7 +635,10 @@ static MenuLayerCallbacks s_edit_menu_cbs = {
 static void edit_window_appear(Window *window) {
     app_reset_idle_timer();
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
     s_edit_marquee_offset = 0;
+    if (s_edit_marquee_timer) app_timer_cancel(s_edit_marquee_timer);
     s_edit_marquee_timer = app_timer_register(100, edit_marquee_timer_callback, NULL);
     #endif
     if (s_edit_menu_layer) {
@@ -623,6 +649,8 @@ static void edit_window_appear(Window *window) {
 
 static void edit_window_disappear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
     if (s_edit_marquee_timer) { app_timer_cancel(s_edit_marquee_timer); s_edit_marquee_timer = NULL; }
     #endif
     touch_menu_unsubscribe();
@@ -632,7 +660,7 @@ static void edit_window_load(Window *window) {
     Layer *window_layer = window_get_root_layer(window); GRect bounds = layer_get_bounds(window_layer);
     s_edit_menu_layer = menu_layer_create(bounds);
     if (!s_edit_menu_layer) {
-        app_timer_register(10, oom_pop_callback, NULL);
+        app_timer_register(10, oom_pop_callback, window);
         return;
     }
 
@@ -670,6 +698,7 @@ static void main_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
     if (cell_index->section == 0) {
         ui_draw_dynamic_menu_cell(ctx, cell_layer, "Add Drink", "Select Volume & ABV", false, 0);
     } else if (cell_index->section == 1) {
+        if (cell_index->row >= (uint16_t)storage_get_num_drinks()) return;
         Drink *d = &storage_get_drinks()[cell_index->row];
         char title[32]; char subtitle[48]; AppSettings *settings = storage_get_settings();
 
@@ -677,6 +706,8 @@ static void main_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
         if (tick_time) {
             if (clock_is_24h_style()) strftime(title, sizeof(title), "%H:%M", tick_time);
             else strftime(title, sizeof(title), "%I:%M%p", tick_time);
+        } else {
+            strcpy(title, "--:--");
         }
 
         int abv_tenths = (int)(d->abv * 1000.0f + 0.5f);
@@ -698,13 +729,16 @@ static void main_draw_row_callback(GContext* ctx, const Layer *cell_layer, MenuI
 static void main_select_callback(MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
     #if !defined(PBL_PLATFORM_APLITE)
     if (s_click_locked) return;
-    s_click_locked = true; app_timer_register(300, unlock_click, NULL);
+    s_click_locked = true;
+    if (s_click_lock_timer) app_timer_cancel(s_click_lock_timer);
+    s_click_lock_timer = app_timer_register(300, unlock_click, NULL);
     #endif
 
     app_reset_idle_timer();
     if (cell_index->section == 0) {
         container_menu_push();
     } else if (cell_index->section == 1) {
+        if (cell_index->row >= (uint16_t)storage_get_num_drinks()) return;
         s_editing_drink_idx = cell_index->row;
         if (!s_edit_window) {
             s_edit_window = window_create();
@@ -835,6 +869,7 @@ static void main_window_load(Window *window) {
 
 static void main_window_appear(Window *window) {
     #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
     s_click_locked = false;
     #endif
     app_reset_idle_timer();
@@ -842,7 +877,13 @@ static void main_window_appear(Window *window) {
     if (s_menu_layer) { apply_theme_to_menu(window, s_menu_layer); menu_layer_reload_data(s_menu_layer); touch_menu_subscribe(window, s_menu_layer, s_main_menu_cbs, NULL); }
 }
 
-static void main_window_disappear(Window *window) { touch_menu_unsubscribe(); }
+static void main_window_disappear(Window *window) {
+    #if !defined(PBL_PLATFORM_APLITE)
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    s_click_locked = false;
+    #endif
+    touch_menu_unsubscribe();
+}
 
 static void main_window_unload(Window *window) {
     #if defined(PBL_PLATFORM_APLITE)
@@ -865,7 +906,13 @@ static void init(void) {
     #endif
 
     uint32_t out_size = dict_calc_buffer_size(2, sizeof(uint32_t), sizeof(uint32_t));
-    app_message_open(32, out_size);
+    AppMessageResult msg_res = app_message_open(32, out_size);
+    s_app_message_ready = (msg_res == APP_MSG_OK);
+    #ifdef DEBUG
+    if (!s_app_message_ready) {
+        APP_LOG(APP_LOG_LEVEL_ERROR, "app_message_open failed: %d", (int)msg_res);
+    }
+    #endif
 
     app_reset_idle_timer(); tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
 
@@ -886,6 +933,12 @@ static void init(void) {
 
 static void deinit(void) {
     tick_timer_service_unsubscribe();
+    #if !defined(PBL_PLATFORM_APLITE)
+    if (s_wizard_timer) { app_timer_cancel(s_wizard_timer); s_wizard_timer = NULL; }
+    if (s_pin_push_timer) { app_timer_cancel(s_pin_push_timer); s_pin_push_timer = NULL; }
+    if (s_click_lock_timer) { app_timer_cancel(s_click_lock_timer); s_click_lock_timer = NULL; }
+    if (s_edit_marquee_timer) { app_timer_cancel(s_edit_marquee_timer); s_edit_marquee_timer = NULL; }
+    #endif
     if (s_main_window) window_destroy(s_main_window);
     if (s_edit_window) window_destroy(s_edit_window);
     if (s_value_edit_window) window_destroy(s_value_edit_window);
